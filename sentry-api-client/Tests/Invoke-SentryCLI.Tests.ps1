@@ -37,18 +37,18 @@ Describe 'Invoke-SentryCLI Version Management' {
             Mock -ModuleName SentryApiClient Write-Warning {}
         }
         
-        It 'Should throw when system sentry-cli not found' {
+        It 'Should throw when no system Sentry CLI is found' {
             Mock -ModuleName SentryApiClient Get-Command { $null }
             
             { Invoke-SentryCLI -Version 'system' --version } | Should -Throw "*not found*"
         }
         
-        It 'Should throw error when sentry-cli is not found in system mode' {
+        It 'Should throw error when the Sentry CLI is not found in system mode' {
             Mock -ModuleName SentryApiClient Get-Command {
                 return $null
             }
             
-            { Invoke-SentryCLI -Version 'system' 'releases', 'list' } | Should -Throw "*sentry-cli command not found*"
+            { Invoke-SentryCLI -Version 'system' 'releases', 'list' } | Should -Throw "*Sentry CLI command not found*"
         }
     }
     
@@ -95,24 +95,24 @@ Describe 'Invoke-SentryCLI Version Management' {
             
             Push-Location $testDir
             try {
-                # This will actually download sentry-cli
+                # This will actually download sentry
                 $output = Invoke-SentryCLI -Version 'latest' --version 2>&1
                 
                 # Should contain version output
-                $output | Should -Match "sentry-cli \d+\.\d+\.\d+"
+                $output | Should -Match "\d+\.\d+\.\d+"
                 
                 # Should have created cached file
                 $cachedFile = if ($IsWindows -or $env:OS -eq 'Windows_NT') {
-                    'sentry-cli-latest.exe'
+                    'sentry-latest.exe'
                 } else {
-                    'sentry-cli-latest'
+                    'sentry-latest'
                 }
                 
                 Test-Path $cachedFile | Should -Be $true
                 
                 # Second call should use cached version (no download message)
                 $secondOutput = Invoke-SentryCLI -Version 'latest' --version 2>&1
-                $secondOutput | Should -Not -Match "Downloading sentry-cli"
+                $secondOutput | Should -Not -Match "Downloading Sentry CLI"
             }
             finally {
                 Pop-Location

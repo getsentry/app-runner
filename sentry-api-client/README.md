@@ -207,14 +207,14 @@ Parameters:
 
 ### Get-SentryCLI
 
-Downloads the Sentry CLI executable for the current platform.
+Downloads the Sentry CLI (`sentry`) executable for the current platform.
 
 ```powershell
 # Download latest version to current directory
 Get-SentryCLI
 
 # Download specific version to custom directory
-Get-SentryCLI -Version '2.50.1' -DownloadDirectory './bin'
+Get-SentryCLI -Version '4.0.0' -DownloadDirectory './bin'
 
 # Download and verify
 $cliPath = Get-SentryCLI -Version 'latest' -DownloadDirectory "$HOME/.local/bin"
@@ -233,26 +233,26 @@ Returns the full path to the downloaded executable.
 Wrapper for executing Sentry CLI commands with automatic organization and project configuration.
 
 ```powershell
-# Use system-installed sentry-cli (default)
+# Use the system-installed Sentry CLI (default)
 Invoke-SentryCLI debug-files upload ./symbols
 
-# Use latest version (downloads if needed, caches as sentry-cli-latest)
-Invoke-SentryCLI -Version latest releases list
+# Use latest version (downloads if needed, caches as sentry-latest)
+Invoke-SentryCLI -Version latest release list
 
-# Use specific version (downloads if needed, caches as sentry-cli-2.50.1)
-Invoke-SentryCLI -Version 2.50.1 projects list
+# Use specific version (downloads if needed, caches as sentry-4.0.0)
+Invoke-SentryCLI -Version 4.0.0 project list
 
 # Cached versions are reused automatically
-Invoke-SentryCLI -Version 2.50.1 --version  # Uses cached sentry-cli-2.50.1
+Invoke-SentryCLI -Version 4.0.0 --version  # Uses cached sentry-4.0.0
 ```
 
 Parameters:
 
-- `Version`: Version of sentry-cli to use (default: 'system')
-  - `'system'`: Use sentry-cli from PATH
+- `Version`: Version of the Sentry CLI to use (default: 'system')
+  - `'system'`: Use `sentry` from PATH, or `sentry-cli` if there is no `sentry`
   - `'latest'`: Download/use latest version
-  - Semantic version (e.g., '2.50.1'): Download/use specific version
-- `Arguments`: Command line arguments to pass to sentry-cli
+  - Semantic version (e.g., '4.0.0'): Download/use specific version
+- `Arguments`: Command line arguments to pass to the Sentry CLI
 
 The function automatically adds `--org` and `--project` parameters when running `debug-files upload` command.
 

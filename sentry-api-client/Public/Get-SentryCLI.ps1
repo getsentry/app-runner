@@ -5,13 +5,13 @@ function Get-SentryCLI
     Downloads the Sentry CLI executable for the current platform.
 
     .DESCRIPTION
-    Downloads the specified version of the Sentry CLI executable from the official
+    Downloads the specified version of the Sentry CLI (`sentry`) from the official
     Sentry release registry. Automatically detects the platform and architecture,
     verifies the SHA256 checksum, and sets appropriate permissions.
 
     .PARAMETER Version
     The version of Sentry CLI to download. Default is 'latest'.
-    Can be a specific semantic version like '2.50.1'.
+    Can be a specific version of the `sentry` CLI, like '4.0.0'.
 
     .PARAMETER DownloadDirectory
     The directory to save the executable. Default is the current directory.
@@ -21,8 +21,8 @@ function Get-SentryCLI
     # Downloads the latest version to the current directory
 
     .EXAMPLE
-    Get-SentryCLI -Version '2.50.1' -DownloadDirectory './bin'
-    # Downloads version 2.50.1 to the ./bin directory
+    Get-SentryCLI -Version '4.0.0' -DownloadDirectory './bin'
+    # Downloads version 4.0.0 to the ./bin directory
 
     .EXAMPLE
     $cliPath = Get-SentryCLI -Version 'latest' -DownloadDirectory "$HOME/.local/bin"
@@ -41,77 +41,53 @@ function Get-SentryCLI
         [Parameter()]
         [string]$DownloadDirectory = $PWD.Path
     )
-    
-    # Determine platform and architecture
-    $platform = if ($IsWindows -or $env:OS -eq 'Windows_NT') { 'Windows' }
-    elseif ($IsMacOS) { 'Darwin' }
-    elseif ($IsLinux) { 'Linux' }
+
+    # Determine platform and architecture, as used in the release file names
+    $platform = if ($IsWindows -or $env:OS -eq 'Windows_NT') { 'windows' }
+    elseif ($IsMacOS) { 'darwin' }
+    elseif ($IsLinux) { 'linux' }
     else { throw 'Unsupported platform' }
-    
-    # Get architecture
+
     $arch = switch -Regex ([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture)
     {
-        'X64' { 'x86_64' }
-        'X86' { 'i686' }
-        'Arm64' { 'aarch64' }
-        'Arm' { 'armv7' }
+        'X64' { 'x64' }
+        'Arm64' { 'arm64' }
         default { throw "Unsupported architecture: $_" }
     }
-    
-    # Special handling for macOS universal binary
-    if ($platform -eq 'Darwin')
-    {
-        $arch = 'universal'
-    }
-    
-    # Construct download URL
-    $baseUrl = "https://release-registry.services.sentry.io/apps/sentry-cli/$Version"
-    $queryParams = @{
-        response = 'download'
-        arch = $arch
-        platform = $platform
-        package = 'sentry-cli'
-    }
-    
-    # Build query string
-    $queryString = ($queryParams.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join '&'
-    $downloadUrl = "$baseUrl`?$queryString"
-    
-    # Determine output filename
-    $fileName = if ($platform -eq 'Windows') { 'sentry-cli.exe' } else { 'sentry-cli' }
-    $outputPath = Join-Path -Path $DownloadDirectory -ChildPath $fileName
-    
-    Write-Verbose "Downloading Sentry CLI from: $downloadUrl"
-    Write-Verbose "Output path: $outputPath"
-    
-    # Download the file
+
+    $extension = if ($platform -eq 'windows') { '.exe' } else { '' }
+    $releaseFileName = "sentry-$platform-$arch$extension"
+    $outputPath = Join-Path -Path $DownloadDirectory -ChildPath "sentry$extension"
+    $releaseUrl = "https://release-registry.services.sentry.io/apps/sentry/$Version"
+
     try
     {
-        $headers = @{}
-        $response = Invoke-WebRequest -Uri $downloadUrl -OutFile $outputPath -PassThru -Headers $headers
-        
-        # Extract SHA256 digest from headers if available
-        $digestHeader = $response.Headers['x-amz-meta-digest-sha256-base64']
-        if ($digestHeader)
+        Write-Verbose "Looking up Sentry CLI release: $releaseUrl"
+        $release = Invoke-RestMethod -Uri $releaseUrl
+
+        $file = $release.files.$releaseFileName
+        if (-not $file)
         {
-            Write-Verbose "Found SHA256 digest in response headers"
-            
-            # Verify checksum
-            $fileHash = Get-FileHash -Path $outputPath -Algorithm SHA256
-            $expectedHash = [System.Convert]::FromBase64String($digestHeader)
-            $expectedHashHex = [System.BitConverter]::ToString($expectedHash) -replace '-', ''
-            
-            if ($fileHash.Hash -ne $expectedHashHex)
+            throw "Sentry CLI $($release.version) has no $releaseFileName binary"
+        }
+
+        Write-Verbose "Downloading Sentry CLI from: $($file.url)"
+        Write-Verbose "Output path: $outputPath"
+        Invoke-WebRequest -Uri $file.url -OutFile $outputPath
+
+        $expectedHash = $file.checksums.'sha256-hex'
+        if ($expectedHash)
+        {
+            $actualHash = (Get-FileHash -Path $outputPath -Algorithm SHA256).Hash
+            if ($actualHash -ne $expectedHash)
             {
-                Remove-Item -Path $outputPath -Force
-                throw "SHA256 checksum verification failed. Expected: $expectedHashHex, Got: $($fileHash.Hash)"
+                throw "SHA256 checksum verification failed. Expected: $expectedHash, Got: $actualHash"
             }
-            
             Write-Verbose "SHA256 checksum verified successfully"
         }
         else
         {
-            Write-Warning "No SHA256 digest found in response headers. Skipping checksum verification."
+            Write-Warning "No SHA256 checksum in the release registry. Skipping checksum verification."
         }
     }
     catch
@@ -122,9 +98,9 @@ function Get-SentryCLI
         }
         throw "Failed to download Sentry CLI: $_"
     }
-    
+
     # Set executable permissions on non-Windows platforms
-    if ($platform -ne 'Windows')
+    if ($platform -ne 'windows')
     {
         try
         {
@@ -136,19 +112,19 @@ function Get-SentryCLI
             Write-Warning "Failed to set executable permissions. You may need to run: chmod +x $outputPath"
         }
     }
-    
+
     # Verify the executable works
     try
     {
         $versionOutput = & $outputPath --version 2>&1
         if ($LASTEXITCODE -ne 0)
         {
-            throw "Failed to execute sentry-cli: $versionOutput"
+            throw "Failed to execute sentry: $versionOutput"
         }
-        
-        Write-Host "Successfully downloaded and verified: $versionOutput"
+
+        Write-Host "Successfully downloaded and verified: sentry $versionOutput"
         Write-Host "Location: $outputPath"
-        
+
         # Return the path to the downloaded executable
         return $outputPath
     }

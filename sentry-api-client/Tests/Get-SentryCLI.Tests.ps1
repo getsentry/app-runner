@@ -1,6 +1,20 @@
 BeforeAll {
     $ModulePath = Join-Path $PSScriptRoot '..' 'SentryApiClient.psd1'
     Import-Module $ModulePath -Force
+
+    # A release registry response for app:sentry with a binary for every platform
+    function New-MockSentryRelease
+    {
+        $files = @{}
+        foreach ($name in 'sentry-darwin-arm64', 'sentry-darwin-x64', 'sentry-linux-arm64', 'sentry-linux-x64', 'sentry-windows-arm64.exe', 'sentry-windows-x64.exe')
+        {
+            $files[$name] = [pscustomobject]@{
+                url = "https://example.invalid/$name"
+                checksums = [pscustomobject]@{ 'sha256-hex' = '00' }
+            }
+        }
+        [pscustomobject]@{ version = '4.0.0'; files = [pscustomobject]$files }
+    }
 }
 
 AfterAll {
@@ -25,39 +39,61 @@ Describe 'Get-SentryCLI - Unit Tests' {
         }
     }
 
-    Context 'Download URL Construction' {
+    Context 'Release Lookup' {
         BeforeEach {
-            # Track the URL that would be used
-            $script:capturedUrl = $null
+            $script:capturedReleaseUrl = $null
+            $script:capturedDownloadUrl = $null
+
+            Mock -ModuleName SentryApiClient Invoke-RestMethod {
+                $script:capturedReleaseUrl = $Uri
+                New-MockSentryRelease
+            }
 
             Mock -ModuleName SentryApiClient Invoke-WebRequest {
-                $script:capturedUrl = $Uri
+                $script:capturedDownloadUrl = $Uri
                 throw "Mock download - testing URL construction only"
             }
         }
 
-        It 'Should construct URL with latest version by default' {
+        It 'Should look up the latest version by default' {
             { Get-SentryCLI } | Should -Throw "*Mock download*"
-            $script:capturedUrl | Should -BeLike "*release-registry.services.sentry.io/apps/sentry-cli/latest*"
+            $script:capturedReleaseUrl | Should -Be 'https://release-registry.services.sentry.io/apps/sentry/latest'
         }
 
-        It 'Should include specific version in URL' {
-            { Get-SentryCLI -Version '2.50.1' } | Should -Throw "*Mock download*"
-            $script:capturedUrl | Should -BeLike "*release-registry.services.sentry.io/apps/sentry-cli/2.50.1*"
+        It 'Should look up a specific version' {
+            { Get-SentryCLI -Version '4.0.0' } | Should -Throw "*Mock download*"
+            $script:capturedReleaseUrl | Should -Be 'https://release-registry.services.sentry.io/apps/sentry/4.0.0'
         }
 
-        It 'Should include required query parameters' {
+        It 'Should download the binary for the current platform' {
             { Get-SentryCLI } | Should -Throw "*Mock download*"
-            $script:capturedUrl | Should -BeLike "*response=download*"
-            $script:capturedUrl | Should -BeLike "*package=sentry-cli*"
-            $script:capturedUrl | Should -BeLike "*platform=*"
-            $script:capturedUrl | Should -BeLike "*arch=*"
+            $script:capturedDownloadUrl | Should -Match '^https://example\.invalid/sentry-(darwin|linux|windows)-(x64|arm64)(\.exe)?$'
+        }
+
+        It 'Should fail when the release has no binary for the current platform' {
+            Mock -ModuleName SentryApiClient Invoke-RestMethod {
+                [pscustomobject]@{ version = '4.0.0'; files = [pscustomobject]@{} }
+            }
+
+            { Get-SentryCLI } | Should -Throw "*has no sentry-*"
+        }
+
+        It 'Should fail and remove the file when the checksum does not match' {
+            $downloadDir = Join-Path $TestDrive 'checksum'
+            New-Item -ItemType Directory -Path $downloadDir -Force | Out-Null
+
+            Mock -ModuleName SentryApiClient Invoke-WebRequest {
+                Set-Content -Path $OutFile -Value 'not the real binary'
+            }
+
+            { Get-SentryCLI -DownloadDirectory $downloadDir } | Should -Throw "*checksum verification failed*"
+            Get-ChildItem -Path $downloadDir | Should -BeNullOrEmpty
         }
     }
 
     Context 'Error Handling' {
         It 'Should provide meaningful error on download failure' {
-            Mock -ModuleName SentryApiClient Invoke-WebRequest {
+            Mock -ModuleName SentryApiClient Invoke-RestMethod {
                 throw "Network connection failed"
             }
 
@@ -66,6 +102,8 @@ Describe 'Get-SentryCLI - Unit Tests' {
 
         It 'Should handle missing directory gracefully' {
             $invalidPath = Join-Path $TestDrive 'non-existent-dir' 'deep' 'path'
+
+            Mock -ModuleName SentryApiClient Invoke-RestMethod { New-MockSentryRelease }
 
             Mock -ModuleName SentryApiClient Invoke-WebRequest {
                 # Check that the directory gets created
@@ -89,7 +127,7 @@ Describe 'Get-SentryCLI - Integration Tests' {
     }
 
     Context 'Live Download Test' {
-        It 'Should successfully download and verify sentry-cli' {
+        It 'Should successfully download and verify sentry' {
             $result = Get-SentryCLI -DownloadDirectory $script:testDir -Version 'latest'
 
             # Verify file exists
@@ -100,9 +138,10 @@ Describe 'Get-SentryCLI - Integration Tests' {
             $fileInfo.Length | Should -BeGreaterThan 1000000  # Should be > 1MB
 
             # Verify the path returned
-            $result | Should -BeLike "$script:testDir*sentry-cli*"
+            $fileInfo.BaseName | Should -Be 'sentry'
+            $fileInfo.DirectoryName | Should -Be (Get-Item $script:testDir).FullName
 
-            & $fileInfo.FullName --version | Should -Match "sentry-cli \d+\.\d+\.\d+"
+            & $fileInfo.FullName --version | Should -Match "^\d+\.\d+\.\d+"
         }
     }
 }
