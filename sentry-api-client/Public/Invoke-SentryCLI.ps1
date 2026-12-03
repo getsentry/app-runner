@@ -24,33 +24,33 @@ function Invoke-SentryCLI
 
     .DESCRIPTION
     Wrapper for executing Sentry CLI commands with automatic organization and project
-    configuration. Supports using system-installed sentry-cli or downloading specific
+    configuration. Supports using a system-installed Sentry CLI or downloading specific
     versions. Downloaded versions are cached for reuse.
 
     .PARAMETER Version
-    Version of sentry-cli to use. Default is 'system'.
-    - 'system': Use sentry-cli from PATH
+    Version of the Sentry CLI to use. Default is 'system'.
+    - 'system': Use `sentry` from PATH, or `sentry-cli` if there is no `sentry`
     - 'latest': Download/use latest version
-    - Semantic version (e.g., '2.50.1'): Download/use specific version
+    - Semantic version (e.g., '4.0.0'): Download/use specific version
 
     .PARAMETER Arguments
-    Command line arguments to pass to sentry-cli. Automatically adds --org and --project
+    Command line arguments to pass to the Sentry CLI. Automatically adds --org and --project
     when running 'debug-files upload' commands.
 
     .EXAMPLE
     Invoke-SentryCLI debug-files upload ./symbols
-    # Uses system-installed sentry-cli with auto-configured org/project
+    # Uses the system-installed Sentry CLI with auto-configured org/project
 
     .EXAMPLE
-    Invoke-SentryCLI -Version latest releases list
-    # Downloads/uses latest version (cached as sentry-cli-latest)
+    Invoke-SentryCLI -Version latest release list
+    # Downloads/uses latest version (cached as sentry-latest)
 
     .EXAMPLE
-    Invoke-SentryCLI -Version 2.50.1 projects list
-    # Downloads/uses version 2.50.1 (cached as sentry-cli-2.50.1)
+    Invoke-SentryCLI -Version 4.0.0 project list
+    # Downloads/uses version 4.0.0 (cached as sentry-4.0.0)
 
     .EXAMPLE
-    Invoke-SentryCLI -Version 2.50.1 --version
+    Invoke-SentryCLI -Version 4.0.0 --version
     # Uses cached version (if already downloaded)
     #>
     [CmdletBinding()]
@@ -58,7 +58,7 @@ function Invoke-SentryCLI
         [Parameter()]
         [ValidateScript({
             $_ -eq 'system' -or $_ -eq 'latest' -or $_ -match '^[0-9]+\.[0-9]+\.[0-9]+$'
-        }, ErrorMessage = "Version must be 'system', 'latest', or a semantic version like '2.50.1'")]
+        }, ErrorMessage = "Version must be 'system', 'latest', or a semantic version like '4.0.0'")]
         [string]$Version = 'system',
 
         [Parameter(ValueFromRemainingArguments)]
@@ -69,33 +69,33 @@ function Invoke-SentryCLI
 
     if ($Version -eq 'system')
     {
-        # Use system-installed sentry-cli
-        $sentryCli = Get-Command 'sentry-cli' -ErrorAction SilentlyContinue
+        # Use the system-installed Sentry CLI
+        $sentryCli = Get-Command 'sentry' -ErrorAction SilentlyContinue
         if (-not $sentryCli)
         {
-            $sentryCli = Get-Command 'sentry' -ErrorAction SilentlyContinue
+            $sentryCli = Get-Command 'sentry-cli' -ErrorAction SilentlyContinue
         }
         if (-not $sentryCli)
         {
-            throw 'sentry-cli command not found. Please ensure it is installed and available in PATH.'
+            throw 'Sentry CLI command not found. Please ensure sentry is installed and available in PATH.'
         }
     }
     else
     {
         # Use specific version or latest
         $extension = if ($IsWindows -or $env:OS -eq 'Windows_NT') { '.exe' } else { '' }
-        $versionedFileName = "sentry-cli-$Version$extension"
+        $versionedFileName = "sentry-$Version$extension"
         $versionedPath = Join-Path -Path $PWD.Path -ChildPath $versionedFileName
 
         # Check if we already have this version
         if (Test-Path $versionedPath)
         {
-            Write-Verbose "Using cached sentry-cli version $Version from $versionedPath"
+            Write-Verbose "Using cached Sentry CLI version $Version from $versionedPath"
             $sentryCli = Get-Command $versionedPath
         }
         else
         {
-            Write-Host "Downloading sentry-cli version $Version..."
+            Write-Host "Downloading Sentry CLI version $Version..."
 
             try
             {
@@ -105,12 +105,12 @@ function Invoke-SentryCLI
                 # Rename to versioned filename
                 Move-Item -Path $downloadedPath -Destination $versionedPath -Force
 
-                Write-Host "Downloaded and cached sentry-cli $Version as $versionedFileName"
+                Write-Host "Downloaded and cached Sentry CLI $Version as $versionedFileName"
                 $sentryCli = Get-Command $versionedPath
             }
             catch
             {
-                throw "Failed to download sentry-cli version $Version`: $_"
+                throw "Failed to download Sentry CLI version $Version`: $_"
             }
         }
     }
@@ -143,7 +143,7 @@ function Invoke-SentryCLI
     # Get the actual executable path
     $cliPath = if ($sentryCli.Source) { $sentryCli.Source } else { $sentryCli.Name }
     
-    Write-Host "Invoking $(& $cliPath --version) with arguments: $($finalArgs -join ' ')"
+    Write-Host "Invoking $cliPath (version $(& $cliPath --version)) with arguments: $($finalArgs -join ' ')"
 
     $prevAction = $ErrorActionPreference
     $prevPref = $PSNativeCommandUseErrorActionPreference
