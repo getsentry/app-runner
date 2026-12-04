@@ -101,9 +101,6 @@ class SwitchProvider : DeviceProvider {
             Write-Debug "$($this.Platform): Setting target device: $target"
             $this.Target = $target
             $this.ConfigureCommands()
-            # The commands of this provider name the target themselves. The default target is still set for tools
-            # run outside of it that rely on the default.
-            $this.InvokeCommand('set-default-target', @($target))
         }
         return $this.Connect()
     }
@@ -112,7 +109,10 @@ class SwitchProvider : DeviceProvider {
     [hashtable] Connect() {
         Write-Debug 'Connecting to Switch Devkit...'
 
-        $this.DetectAndSetDefaultTarget()
+        # With a target, the commands name it themselves and the default target is left alone.
+        if ([string]::IsNullOrEmpty($this.Target)) {
+            $this.DetectAndSetDefaultTarget()
+        }
 
         # Note: Connect may hang so we run it in a background job and manually time out.
         $builtCommand = $this.BuildCommand('connect', @())
