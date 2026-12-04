@@ -89,6 +89,12 @@ Describe 'SwitchProvider commands' -Tag 'Unit' {
             $provider.ProcessOutput($script:Targets, $command.ProcessingCommand) | Should -BeNullOrEmpty
         }
 
+        It 'Reads the status when the tool prints a warning before the JSON' {
+            $command = $provider.BuildCommand('getstatus', @())
+            $output = @('[WARNING] The --platform option is not specified.') + ($script:Targets -split "`n")
+            $provider.ProcessOutput($output, $command.ProcessingCommand).SerialNumber | Should -Be 'HAL00000000002'
+        }
+
         It 'Keeps braces in a target name' {
             $provider = New-TestSwitchProvider -Target 'Dev{0}Kit'
             $provider.BuildCommand('connect', @()).Command | Should -Match '--target "Dev\{0\}Kit"'
@@ -106,6 +112,17 @@ Describe 'SwitchProvider commands' -Tag 'Unit' {
 
         It 'Reads the status of the default target' {
             $provider.BuildCommand('getstatus', @()).Command | Should -Match 'get-default --detail --json'
+        }
+
+        It 'Reads <Action> when the tool prints a warning before the JSON' -ForEach @(
+            @{ Action = 'getstatus' }
+            @{ Action = 'get-default-target' }
+            @{ Action = 'list-target' }
+            @{ Action = 'detect-target' }
+        ) {
+            $command = $provider.BuildCommand($Action, @())
+            $output = "[WARNING] The --platform option is not specified.`n$($script:Targets)"
+            @($provider.ProcessOutput($output, $command.ProcessingCommand)).SerialNumber | Should -Be 'XAL00000000001', 'HAL00000000002'
         }
     }
 }

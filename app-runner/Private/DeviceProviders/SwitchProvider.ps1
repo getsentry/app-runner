@@ -41,9 +41,12 @@ class SwitchProvider : DeviceProvider {
     # With a target, every command that acts on a devkit names it explicitly. The default target is shared by the
     # whole machine, so a command that relies on it ends up on whichever devkit another process selected last.
     [void] ConfigureCommands() {
+        # The tools can print log lines such as '[WARNING] ...' before the JSON.
+        $fromJson = { $input | ForEach-Object { $_ -split '\r?\n' } | Where-Object { $_ -notmatch '^\[[A-Z]+\] ' } | ConvertFrom-Json }
+
         $targetArg = ''
         $launchTargetArg = ''
-        $status = @('get-default --detail --json', { $input | ConvertFrom-Json })
+        $status = @('get-default --detail --json', $fromJson)
         if (-not [string]::IsNullOrEmpty($this.Target)) {
             $targetId = $this.Target
             # Braces are doubled because BuildCommand() runs the arguments through the format operator.
@@ -52,7 +55,7 @@ class SwitchProvider : DeviceProvider {
             $launchTargetArg = "--target=`"$escapedTargetId`" "
             # get-default takes no target, so pick the target's entry from the registered ones instead.
             $status = @('list-target --detail --json', {
-                    $input | ConvertFrom-Json |
+                    $input | & $fromJson |
                         Where-Object { $targetId -in $_.SerialNumber, $_.IpAddress, $_.Name } |
                         Select-Object -First 1
                 }.GetNewClosure())
@@ -66,10 +69,10 @@ class SwitchProvider : DeviceProvider {
             'press-power-button' = @($this.TargetControlTool, "press-power-button$targetArg")
             'reset'              = @($this.TargetControlTool, "reset$targetArg")
             'getstatus'          = @($this.TargetControlTool, $status[0], $status[1])
-            'get-default-target' = @($this.TargetControlTool, 'get-default --json', { $input | ConvertFrom-Json })
+            'get-default-target' = @($this.TargetControlTool, 'get-default --json', $fromJson)
             'set-default-target' = @($this.TargetControlTool, 'set-default --target "{0}"')
-            'list-target'        = @($this.TargetControlTool, 'list-target --json', { $input | ConvertFrom-Json })
-            'detect-target'      = @($this.TargetControlTool, 'detect-target --json', { $input | ConvertFrom-Json })
+            'list-target'        = @($this.TargetControlTool, 'list-target --json', $fromJson)
+            'detect-target'      = @($this.TargetControlTool, 'detect-target --json', $fromJson)
             'register-target'    = @($this.TargetControlTool, 'register --target "{0}"')
             'launch'             = @($this.ApplicationRunnerTool, "$launchTargetArg`"{0}`" -- {1}")
             'screenshot'         = @($this.TargetControlTool, "take-screenshot$targetArg --directory `"{0}`" --file-name `"{1}`"")
