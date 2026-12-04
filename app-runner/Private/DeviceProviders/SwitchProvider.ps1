@@ -16,7 +16,7 @@ It handles connection management, device lifecycle operations, and application m
 class SwitchProvider : DeviceProvider {
     [string]$TargetControlTool = 'ControlTarget.exe'
     [string]$ApplicationRunnerTool = 'RunOnTarget.exe'
-    [string]$Target = $null  # Stores the target device identifier for commands that need explicit --target
+    [string]$Target = $null  # Target device identifier (serial number, IP address or name) given to Connect()
 
     SwitchProvider() {
         $this.Platform = 'Switch'
@@ -34,24 +34,56 @@ class SwitchProvider : DeviceProvider {
             $this.SdkPath = $null
         }
 
-        # Configure Nintendo Switch specific commands using Command objects
+        $this.ConfigureCommands()
+    }
+
+    # Configure Nintendo Switch specific commands using Command objects.
+    # With a target, every command that acts on a devkit names it explicitly. The default target is shared by the
+    # whole machine, so a command that relies on it ends up on whichever devkit another process selected last.
+    [void] ConfigureCommands() {
+        $targetArg = ''
+        $launchTargetArg = ''
+        $status = @('get-default --detail --json', { $input | ConvertFrom-Json })
+        if (-not [string]::IsNullOrEmpty($this.Target)) {
+            $targetId = $this.Target
+            # Braces are doubled because BuildCommand() runs the arguments through the format operator.
+            $escapedTargetId = $targetId -replace '([{}])', '$1$1'
+            $targetArg = " --target `"$escapedTargetId`""
+            $launchTargetArg = "--target=`"$escapedTargetId`" "
+            # get-default takes no target, so pick the target's entry from the registered ones instead.
+            $status = @('list-target --detail --json', {
+                    $input | ConvertFrom-Json |
+                        Where-Object { $targetId -in $_.SerialNumber, $_.IpAddress, $_.Name } |
+                        Select-Object -First 1
+                }.GetNewClosure())
+        }
+
         $this.Commands = @{
-            'connect'            = @($this.TargetControlTool, 'connect --force')
-            'disconnect'         = @($this.TargetControlTool, 'disconnect')
-            'poweron'            = @($this.TargetControlTool, 'power-on')
-            'poweroff'           = @($this.TargetControlTool, 'power-off')
-            'press-power-button' = @($this.TargetControlTool, 'press-power-button')
-            'reset'              = @($this.TargetControlTool, 'reset')
-            'getstatus'          = @($this.TargetControlTool, 'get-default --detail --json', { $input | ConvertFrom-Json })
+            'connect'            = @($this.TargetControlTool, "connect --force$targetArg")
+            'disconnect'         = @($this.TargetControlTool, "disconnect$targetArg")
+            'poweron'            = @($this.TargetControlTool, "power-on$targetArg")
+            'poweroff'           = @($this.TargetControlTool, "power-off$targetArg")
+            'press-power-button' = @($this.TargetControlTool, "press-power-button$targetArg")
+            'reset'              = @($this.TargetControlTool, "reset$targetArg")
+            'getstatus'          = @($this.TargetControlTool, $status[0], $status[1])
             'get-default-target' = @($this.TargetControlTool, 'get-default --json', { $input | ConvertFrom-Json })
             'set-default-target' = @($this.TargetControlTool, 'set-default --target "{0}"')
             'list-target'        = @($this.TargetControlTool, 'list-target --json', { $input | ConvertFrom-Json })
             'detect-target'      = @($this.TargetControlTool, 'detect-target --json', { $input | ConvertFrom-Json })
             'register-target'    = @($this.TargetControlTool, 'register --target "{0}"')
-            'launch'             = @($this.ApplicationRunnerTool, '"{0}" -- {1}')
-            'screenshot'         = @($this.TargetControlTool, 'take-screenshot --directory "{0}" --file-name "{1}"')
-            'test-internet'      = @($this.TargetControlTool, 'devmenu -- network confirm-internet-connection')
+            'launch'             = @($this.ApplicationRunnerTool, "$launchTargetArg`"{0}`" -- {1}")
+            'screenshot'         = @($this.TargetControlTool, "take-screenshot$targetArg --directory `"{0}`" --file-name `"{1}`"")
+            'test-internet'      = @($this.TargetControlTool, "devmenu$targetArg -- network confirm-internet-connection")
         }
+    }
+
+    # Override GetDeviceStatus to fail clearly when the target isn't registered in Target Manager
+    [hashtable] GetDeviceStatus() {
+        $status = ([DeviceProvider] $this).GetDeviceStatus()
+        if ($null -eq $status.StatusData -and -not [string]::IsNullOrEmpty($this.Target)) {
+            throw "Target '$($this.Target)' not found in Target Manager."
+        }
+        return $status
     }
 
     [string] GetDeviceIdentifier() {
@@ -61,11 +93,13 @@ class SwitchProvider : DeviceProvider {
     }
 
     # Override Connect to support target parameter
-    # Sets the default target via ControlTarget so subsequent commands (including RunOnTarget via ctest) use it
     [hashtable] Connect([string]$target) {
         if (-not [string]::IsNullOrEmpty($target)) {
             Write-Debug "$($this.Platform): Setting target device: $target"
             $this.Target = $target
+            $this.ConfigureCommands()
+            # The commands of this provider name the target themselves. The default target is still set for tools
+            # run outside of it that rely on the default.
             $this.InvokeCommand('set-default-target', @($target))
         }
         return $this.Connect()
@@ -110,11 +144,14 @@ class SwitchProvider : DeviceProvider {
                 }
                 2 {
                     Write-Warning 'Attempting to reboot the Devkit...'
+                    $powerOff = $this.BuildCommand('poweroff', @()).Command
+                    $powerOn = $this.BuildCommand('poweron', @()).Command
                     $job2 = Start-Job {
-                        ControlTarget power-off
+                        param($powerOff, $powerOn)
+                        Invoke-Expression $powerOff
                         Start-Sleep -Seconds 5
-                        ControlTarget power-on
-                    }
+                        Invoke-Expression $powerOn
+                    } -ArgumentList $powerOff, $powerOn
                     Wait-Job $job2 -Timeout 20 | Out-Null
                 }
                 3 {
@@ -143,31 +180,6 @@ class SwitchProvider : DeviceProvider {
             Start-Sleep -Seconds 3
         }
         return $result
-    }
-
-    # Override TakeScreenshot to pass --target when a target is specified
-    [void] TakeScreenshot([string]$OutputPath) {
-        $directory = Split-Path $OutputPath -Parent
-        $filename = Split-Path $OutputPath -Leaf
-        if (-not $directory) {
-            $directory = Get-Location
-        }
-
-        Write-Debug "$($this.Platform): Taking screenshot (directory: $directory, file: $filename)"
-
-        # Build command with --target if target was specified during Connect()
-        $targetArg = if (-not [string]::IsNullOrEmpty($this.Target)) { " --target $($this.Target)" } else { '' }
-        $toolPath = $this.GetToolPath($this.TargetControlTool)
-        $command = "& '$toolPath' take-screenshot${targetArg} --directory `"$directory`" --file-name `"$filename`" 2>&1"
-
-        Write-Debug "$($this.Platform): Invoking screenshot command: $command"
-        $result = Invoke-Expression "$command | $($this.DebugOutputForwarder)"
-        if ($LASTEXITCODE -ne 0) {
-            throw "Screenshot command failed with exit code $LASTEXITCODE"
-        }
-
-        $size = (Get-Item $OutputPath).Length
-        Write-Debug "Screenshot saved to $OutputPath ($size bytes)"
     }
 
     # override GetDeviceLogs to provide Switch specific log retrieval
