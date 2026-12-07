@@ -124,5 +124,16 @@ Describe 'SwitchProvider commands' -Tag 'Unit' {
             $output = "[WARNING] The --platform option is not specified.`n$($script:Targets)"
             @($provider.ProcessOutput($output, $command.ProcessingCommand)).SerialNumber | Should -Be 'XAL00000000001', 'HAL00000000002'
         }
+
+        It 'Reads the lines as one JSON document' {
+            $command = $provider.BuildCommand('list-target', @())
+            $output = @('[{"SerialNumber":"XAL00000000001"}]', '')
+            @($provider.ProcessOutput($output, $command.ProcessingCommand)).Count | Should -Be 1
+        }
+
+        It 'Reads nothing when the tool prints no JSON' {
+            $command = $provider.BuildCommand('list-target', @())
+            $provider.ProcessOutput('[WARNING] The --platform option is not specified.', $command.ProcessingCommand) | Should -BeNullOrEmpty
+        }
     }
 }
