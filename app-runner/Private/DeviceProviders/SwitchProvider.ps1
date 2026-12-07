@@ -42,7 +42,11 @@ class SwitchProvider : DeviceProvider {
     # whole machine, so a command that relies on it ends up on whichever devkit another process selected last.
     [void] ConfigureCommands() {
         # The tools can print log lines such as '[WARNING] ...' before the JSON.
-        $fromJson = { $input | ForEach-Object { $_ -split '\r?\n' } | Where-Object { $_ -notmatch '^\[[A-Z]+\] ' } | ConvertFrom-Json }
+        $fromJson = {
+            $json = $input | ForEach-Object { $_ -split '\r?\n' } | Where-Object { $_ -notmatch '^\[[A-Z]+\] ' }
+            # Joined, so the lines are always read as one document.
+            if ($json) { $json -join "`n" | ConvertFrom-Json }
+        }
 
         $targetArg = ''
         $launchTargetArg = ''
