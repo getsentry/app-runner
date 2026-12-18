@@ -404,7 +404,7 @@ function ConvertFrom-SentryTraceItemAttribute {
     foreach ($attribute in $Attributes) {
         $name = $attribute.name
         # Sentry names an attribute that isn't a string and has no alias 'tags[<name>,<type>]'.
-        if ($name -match '^tags\[(.+),(?:string|number|boolean|array)\]$') {
+        if ($name -match '^tags\[(.+),(?:number|boolean|array)\]$') {
             $name = $Matches[1]
         }
 
@@ -444,23 +444,8 @@ function ConvertTo-SentryTestTransaction {
 
     # The root span carries the contexts and breadcrumbs of the transaction it came from.
     $contexts = $rootItem.event.contexts
-    if (-not $contexts) {
-        $contexts = [ordered]@{}
-    }
     if (-not $contexts.trace) {
-        $contexts['trace'] = [ordered]@{}
-    }
-    $traceDefaults = [ordered]@{
-        trace_id = $TraceId -replace '-', ''
-        span_id  = $RootSpan.id
-        op       = $RootSpan.'span.op'
-        status   = $RootSpan.'span.status'
-        data     = $rootAttributes
-    }
-    foreach ($key in $traceDefaults.Keys) {
-        if ($null -eq $contexts.trace[$key]) {
-            $contexts.trace[$key] = $traceDefaults[$key]
-        }
+        throw "Span $($RootSpan.id) has no trace context of a transaction"
     }
 
     # Tags of the transaction are attributes of the root span.
@@ -548,13 +533,13 @@ function Get-SentryTestTransaction {
 
             try {
                 $response = Get-SentrySpans -TraceId $TraceId -Limit 100 -StatsPeriod $StatsPeriod -Fields $spanFields
-                $spans = @($response.data | Where-Object { $_ })
-                $rootSpan = $spans | Where-Object { $_.is_transaction } | Select-Object -First 1
+                $rootSpan = $response.data | Where-Object { $_.is_transaction } | Select-Object -First 1
                 if ($rootSpan) {
                     # A trace can hold several transactions: keep the spans of this one.
-                    $childSpans = @($spans | Where-Object { $_.id -ne $rootSpan.id -and -not $_.is_transaction -and $_.'transaction.span_id' -in @($null, $rootSpan.id) } | Sort-Object { $_.'precise.start_ts' })
+                    $childSpans = @($response.data | Where-Object { -not $_.is_transaction -and $_.'transaction.span_id' -eq $rootSpan.id })
 
-                    # Spans become queryable one by one. Read them only once their number has stopped changing.
+                    # The spans of a transaction may not all become queryable at once.
+                    # Read them only once their number has stopped changing.
                     if ($childSpans.Count -eq $lastSpanCount) {
                         $transaction = ConvertTo-SentryTestTransaction -TraceId $TraceId -RootSpan $rootSpan -ChildSpans $childSpans
                     } else {

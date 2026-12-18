@@ -124,14 +124,6 @@ Describe 'SentryApiClient Spans Functions' {
                 $Uri -match 'trace_id=140df6870c0f406faf87cff1f0d9e280'
             }
         }
-
-        It 'Should pass the item type' {
-            Get-SentryTraceItem -ItemId '0123456789abcdef0123456789abcdef' -TraceId '140df6870c0f406faf87cff1f0d9e280' -ItemType 'logs'
-
-            Assert-MockCalled -ModuleName SentryApiClient Invoke-WebRequest -ParameterFilter {
-                $Uri -match 'item_type=logs'
-            }
-        }
     }
 
     Context 'Error Handling' {

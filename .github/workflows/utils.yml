@@ -1,0 +1,27 @@
+name: Utils
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: ['main']
+    paths:
+      - 'utils/**'
+  pull_request:
+    branches: ['main']
+    paths:
+      - 'utils/**'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Run Pester Tests
+        run: Invoke-Pester -Path utils/Tests -CI
