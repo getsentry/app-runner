@@ -90,6 +90,50 @@ Describe 'SentryApiClient Spans Functions' {
         }
     }
 
+    Context 'Get-SentryTraceItem' {
+        BeforeAll {
+            Mock -ModuleName SentryApiClient Invoke-WebRequest {
+                return @{ Content = ($Script:SpansFixtures.trace_item | ConvertTo-Json -Depth 10) }
+            }
+
+            Connect-SentryApi -ApiToken 'test-token' -Organization 'test-org' -Project 'test-project'
+        }
+
+        It 'Should be exported' {
+            Get-Command Get-SentryTraceItem -Module SentryApiClient | Should -Not -BeNullOrEmpty
+        }
+
+        It 'Should retrieve a span from the project trace-items endpoint' {
+            $result = Get-SentryTraceItem -ItemId '3b17400e50f24a27' -TraceId '140df6870c0f406faf87cff1f0d9e280'
+
+            $result.itemId | Should -Be '3b17400e50f24a27'
+            $result.attributes | Should -HaveCount 6
+            $result.event.contexts.trace.data.checkout.cart | Should -Be 'mac'
+
+            Assert-MockCalled -ModuleName SentryApiClient Invoke-WebRequest -ParameterFilter {
+                $Uri -match 'projects/test-org/test-project/trace-items/3b17400e50f24a27/\?' -and
+                $Uri -match 'trace_id=140df6870c0f406faf87cff1f0d9e280' -and
+                $Uri -match 'item_type=spans'
+            }
+        }
+
+        It 'Should remove hyphens from the trace ID' {
+            Get-SentryTraceItem -ItemId '3b17400e50f24a27' -TraceId '140df687-0c0f-406f-af87-cff1f0d9e280'
+
+            Assert-MockCalled -ModuleName SentryApiClient Invoke-WebRequest -ParameterFilter {
+                $Uri -match 'trace_id=140df6870c0f406faf87cff1f0d9e280'
+            }
+        }
+
+        It 'Should pass the item type' {
+            Get-SentryTraceItem -ItemId '0123456789abcdef0123456789abcdef' -TraceId '140df6870c0f406faf87cff1f0d9e280' -ItemType 'logs'
+
+            Assert-MockCalled -ModuleName SentryApiClient Invoke-WebRequest -ParameterFilter {
+                $Uri -match 'item_type=logs'
+            }
+        }
+    }
+
     Context 'Error Handling' {
         BeforeAll {
             Connect-SentryApi -ApiToken 'test-token' -Organization 'test-org' -Project 'test-project'

@@ -392,6 +392,115 @@ function Get-SentryTestMetric {
     throw "Expected at least $ExpectedCount metric(s) $MetricName with $AttributeName=$AttributeValue but found $foundCount within $TimeoutSeconds seconds. Last error: $lastError"
 }
 
+# Converts the attribute list of a trace item into a table of name -> value.
+function ConvertFrom-SentryTraceItemAttribute {
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [object[]]$Attributes
+    )
+
+    $result = [ordered]@{}
+    foreach ($attribute in $Attributes) {
+        $name = $attribute.name
+        # Sentry names an attribute that isn't a string and has no alias 'tags[<name>,<type>]'.
+        if ($name -match '^tags\[(.+),(?:string|number|boolean|array)\]$') {
+            $name = $Matches[1]
+        }
+
+        $value = $attribute.value
+        # Relay stores a nested object or array as a JSON string.
+        if ($value -is [string] -and $value -match '^\s*[\[{]') {
+            try {
+                $value = $value | ConvertFrom-Json -AsHashtable -NoEnumerate -ErrorAction Stop
+            } catch {
+                Write-Debug "Attribute $name is not JSON, keeping it as a string"
+            }
+        }
+
+        $result[$name] = $value
+    }
+
+    return $result
+}
+
+# Builds an object in the shape of a transaction event from the spans of that transaction.
+# Sentry no longer stores the transaction event itself, only its spans.
+function ConvertTo-SentryTestTransaction {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$TraceId,
+
+        [Parameter(Mandatory = $true)]
+        [object]$RootSpan,
+
+        [Parameter()]
+        [object[]]$ChildSpans
+    )
+
+    $rootItem = Get-SentryTraceItem -ItemId $RootSpan.id -TraceId $TraceId
+    $rootAttributes = ConvertFrom-SentryTraceItemAttribute -Attributes $rootItem.attributes
+
+    # The root span carries the contexts and breadcrumbs of the transaction it came from.
+    $contexts = $rootItem.event.contexts
+    if (-not $contexts) {
+        $contexts = [ordered]@{}
+    }
+    if (-not $contexts.trace) {
+        $contexts['trace'] = [ordered]@{}
+    }
+    $traceDefaults = [ordered]@{
+        trace_id = $TraceId -replace '-', ''
+        span_id  = $RootSpan.id
+        op       = $RootSpan.'span.op'
+        status   = $RootSpan.'span.status'
+        data     = $rootAttributes
+    }
+    foreach ($key in $traceDefaults.Keys) {
+        if ($null -eq $contexts.trace[$key]) {
+            $contexts.trace[$key] = $traceDefaults[$key]
+        }
+    }
+
+    # Tags of the transaction are attributes of the root span.
+    $tags = @(foreach ($key in $rootAttributes.Keys) {
+            $value = $rootAttributes[$key]
+            if ($value -is [string] -or $value -is [ValueType]) {
+                [ordered]@{ key = $key; value = $value }
+            }
+        })
+
+    $spans = @(foreach ($span in $ChildSpans) {
+            $item = Get-SentryTraceItem -ItemId $span.id -TraceId $TraceId
+            [ordered]@{
+                span_id         = $span.id
+                parent_span_id  = $span.parent_span
+                op              = $span.'span.op'
+                description     = $span.'span.description'
+                status          = $span.'span.status'
+                start_timestamp = $span.'precise.start_ts'
+                timestamp       = $span.'precise.finish_ts'
+                data            = ConvertFrom-SentryTraceItemAttribute -Attributes $item.attributes
+            }
+        })
+
+    return [PSCustomObject][ordered]@{
+        id             = $RootSpan.'transaction.event_id'
+        type           = 'transaction'
+        title          = $RootSpan.transaction
+        platform       = $rootAttributes['platform']
+        release        = $rootAttributes['release'] ? [ordered]@{ version = $rootAttributes['release'] } : $null
+        sdk            = [ordered]@{ name = $rootAttributes['sdk.name']; version = $rootAttributes['sdk.version'] }
+        startTimestamp = $RootSpan.'precise.start_ts'
+        endTimestamp   = $RootSpan.'precise.finish_ts'
+        contexts       = $contexts
+        tags           = $tags
+        spans          = $spans
+        breadcrumbs    = $rootItem.event.breadcrumbs
+    }
+}
+
 function Get-SentryTestTransaction {
     [CmdletBinding()]
     param(
@@ -408,25 +517,49 @@ function Get-SentryTestTransaction {
     Write-Host "Fetching Sentry transaction by trace ID: $TraceId" -ForegroundColor Yellow
     $progressActivity = "Waiting for Sentry transaction with trace $TraceId"
 
+    $spanFields = @(
+        'id',
+        'parent_span',
+        'span.op',
+        'span.description',
+        'span.status',
+        'is_transaction',
+        'transaction',
+        'transaction.event_id',
+        'transaction.span_id',
+        'precise.start_ts',
+        'precise.finish_ts'
+    )
+
     $startTime = Get-Date
     $endTime = $startTime.AddSeconds($TimeoutSeconds)
     $lastError = $null
+    $lastSpanCount = -1
     $elapsedSeconds = 0
 
     try {
         do {
-            $sentryEvent = $null
+            $transaction = $null
+            $sleepMilliseconds = 500
             $elapsedSeconds = [int]((Get-Date) - $startTime).TotalSeconds
             $percentComplete = [math]::Min(100, ($elapsedSeconds / $TimeoutSeconds) * 100)
 
             Write-Progress -Activity $progressActivity -Status "Elapsed: $elapsedSeconds/$TimeoutSeconds seconds" -PercentComplete $percentComplete
 
             try {
-                $response = Get-SentrySpans -TraceId $TraceId -Query 'is_transaction:true' -Limit 1 -StatsPeriod $StatsPeriod
-                if ($response.data -and $response.data.Count -ge 1) {
-                    $eventId = $response.data[0].'transaction.event_id'
-                    if ($eventId) {
-                        $sentryEvent = Get-SentryEvent -EventId $eventId
+                $response = Get-SentrySpans -TraceId $TraceId -Limit 100 -StatsPeriod $StatsPeriod -Fields $spanFields
+                $spans = @($response.data | Where-Object { $_ })
+                $rootSpan = $spans | Where-Object { $_.is_transaction } | Select-Object -First 1
+                if ($rootSpan) {
+                    # A trace can hold several transactions: keep the spans of this one.
+                    $childSpans = @($spans | Where-Object { $_.id -ne $rootSpan.id -and -not $_.is_transaction -and $_.'transaction.span_id' -in @($null, $rootSpan.id) } | Sort-Object { $_.'precise.start_ts' })
+
+                    # Spans become queryable one by one. Read them only once their number has stopped changing.
+                    if ($childSpans.Count -eq $lastSpanCount) {
+                        $transaction = ConvertTo-SentryTestTransaction -TraceId $TraceId -RootSpan $rootSpan -ChildSpans $childSpans
+                    } else {
+                        $lastSpanCount = $childSpans.Count
+                        $sleepMilliseconds = 2000
                     }
                 }
             } catch {
@@ -434,18 +567,13 @@ function Get-SentryTestTransaction {
                 Write-Debug "Transaction with trace $TraceId not found yet: $lastError"
             }
 
-            if ($sentryEvent) {
-                Write-Host "Transaction $($sentryEvent.id) fetched from Sentry" -ForegroundColor Green
-                $entries = $sentryEvent.entries
-                $sentryEvent = $sentryEvent | Select-Object -ExcludeProperty 'entries'
-                foreach ($entry in $entries) {
-                    $sentryEvent | Add-Member -MemberType NoteProperty -Name $entry.type -Value $entry.data -Force
-                }
-                $sentryEvent | ConvertTo-Json -Depth 10 | Out-File -FilePath (Get-OutputFilePath "transaction-$($sentryEvent.id).json")
-                return $sentryEvent
+            if ($transaction) {
+                Write-Host "Transaction $($transaction.id) fetched from Sentry" -ForegroundColor Green
+                $transaction | ConvertTo-Json -Depth 10 | Out-File -FilePath (Get-OutputFilePath "transaction-$($transaction.id).json")
+                return $transaction
             }
 
-            Start-Sleep -Milliseconds 500
+            Start-Sleep -Milliseconds $sleepMilliseconds
             $currentTime = Get-Date
         } while ($currentTime -lt $endTime)
     } finally {

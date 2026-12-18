@@ -205,6 +205,21 @@ Parameters:
 - `Limit`: Maximum spans to return (default: 100)
 - `Fields`: Fields to include in response (default: id, trace, span.op, span.description, span.duration, is_transaction, timestamp, transaction.event_id)
 
+### Get-SentryTraceItem
+
+Retrieves a single trace item, such as a span, with all of its attributes. For the root span of a transaction, the response also has an `event` field with the contexts, extra data and breadcrumbs of that transaction.
+
+```powershell
+# Get a span with all of its attributes
+Get-SentryTraceItem -ItemId '3b17400e50f24a27' -TraceId '140df6870c0f406faf87cff1f0d9e280'
+```
+
+Parameters:
+
+- `ItemId`: ID of the item (for a span, the 16-character span ID)
+- `TraceId`: ID of the trace the item belongs to
+- `ItemType`: Type of the item (default: 'spans')
+
 ### Get-SentryCLI
 
 Downloads the Sentry CLI (`sentry`) executable for the current platform.

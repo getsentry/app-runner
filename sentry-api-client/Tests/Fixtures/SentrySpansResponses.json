@@ -44,5 +44,58 @@
       "fields": {},
       "units": {}
     }
+  },
+  "trace_item": {
+    "itemId": "3b17400e50f24a27",
+    "timestamp": "2025-02-17T07:56:06Z",
+    "attributes": [
+      {
+        "name": "is_transaction",
+        "type": "bool",
+        "value": true
+      },
+      {
+        "name": "precise.start_ts",
+        "type": "float",
+        "value": 1739778966.0
+      },
+      {
+        "name": "tags[retries,number]",
+        "type": "int",
+        "value": "2"
+      },
+      {
+        "name": "checkout",
+        "type": "str",
+        "value": "{\"cart\":\"mac\"}"
+      },
+      {
+        "name": "span.op",
+        "type": "str",
+        "value": "perform-checkout"
+      },
+      {
+        "name": "transaction",
+        "type": "str",
+        "value": "Mac checkout"
+      }
+    ],
+    "meta": {},
+    "links": null,
+    "event": {
+      "contexts": {
+        "trace": {
+          "trace_id": "140df6870c0f406faf87cff1f0d9e280",
+          "span_id": "3b17400e50f24a27",
+          "op": "perform-checkout",
+          "data": {
+            "checkout": {
+              "cart": "mac"
+            }
+          },
+          "type": "trace"
+        }
+      }
+    }
   }
 }
