@@ -44,6 +44,7 @@
         'Get-SentryReplay',
         'Get-SentryReplayRecordingSegments',
         'Get-SentrySpans',
+        'Get-SentryTraceItem',
         'Invoke-SentryCLI'
     )
 
